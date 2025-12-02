@@ -1,0 +1,959 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<title>Pixel Zombie — Conexión microcontrolador (Puzzle A1)</title>
+<style>
+  :root{
+    --accent:#00d1b2;
+    --bg:#0f1724;
+    --panel:#1a1a1a;
+  }
+  body { background:var(--bg); color:#fff; font-family: Arial, sans-serif; margin:0; padding:20px; display:flex; flex-direction:column; align-items:center; }
+  h2 { margin:0 0 12px 0; text-align:center; color:var(--accent); }
+  .topbar { width: 620px; display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; color:#cfeee3; }
+  .top-left { display:flex; gap:10px; align-items:center; }
+  .stat { background:rgba(255,255,255,0.03); padding:6px 10px; border-radius:6px; font-size:14px; border:1px solid rgba(0,0,0,0.2); }
+  .game-container { width:620px; background:var(--panel); border:3px solid var(--accent); padding:10px; box-sizing:border-box; position:relative; overflow:hidden; transition: transform 260ms ease, filter 260ms ease; }
+  canvas { display:block; margin:0 auto; background:#111; border:2px solid #000; image-rendering:pixelated; display:block; }
+  #hpWrap { width:150px; height:12px; background:#330; border:2px solid #222; border-radius:4px; overflow:hidden; }
+  #hpFill { height:100%; width:100%; background:lime; transition: width 150ms linear; }
+  .hud { width: 100%; display:flex; justify-content:space-between; align-items:center; margin-top:8px; color:#ddd; }
+  .weapons { display:flex; gap:8px; align-items:center; }
+  .weapons button { background:var(--accent); color:#000; border:none; padding:5px 9px; cursor:pointer; font-weight:bold; border-radius:5px; font-size:13px; }
+  .weapons button.active { outline:3px solid rgba(255,255,255,0.12); transform:translateY(-2px); }
+  .controls { font-size:13px; color:#bbb; }
+
+  /* Pause overlay */
+  .overlayPause { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; pointer-events:none; opacity:0; transition:opacity 260ms ease; z-index:80; }
+  .overlayPause.visible { opacity:1; pointer-events:auto; }
+  .pauseCard { background: rgba(5,10,12,0.85); border:2px solid rgba(0,0,0,0.6); padding:14px 20px; border-radius:10px; text-align:center; transform: scale(.95); transition: transform 260ms cubic-bezier(.2,.8,.2,1), opacity 260ms; opacity:0; }
+  .overlayPause.visible .pauseCard { transform: scale(1); opacity:1; }
+  .pauseButtons { display:flex; gap:8px; margin-top:10px; justify-content:center; }
+  .game-container.paused { transform: scale(0.985); filter: blur(1px) brightness(0.75) grayscale(0.02); }
+
+  #btnPause, #btnPlay { background:var(--accent); padding:6px 10px; font-size:13px; border-radius:6px; cursor:pointer; border:none; color:#000; }
+  .pauseButtons .btn { padding:7px 12px; font-size:14px; border-radius:6px; }
+
+  #gameOverScreen, #winScreen {
+    position:fixed; left:0; top:0; width:100%; height:100%;
+    background: rgba(0,0,0,0.9); display:flex; align-items:center; justify-content:center;
+    flex-direction:column; color:#fff; z-index:999; display:none;
+  }
+  .btn { background:var(--accent); color:#000; border:none; padding:10px 18px; font-size:18px; cursor:pointer; margin-top:12px; border-radius:8px; }
+  .levelLabel { font-weight:bold; color:var(--accent); font-size:14px; }
+
+  /* Puzzle full-screen modal (start) */
+  #puzzleModal {
+    position:fixed; inset:0; background:rgba(0,0,0,0.85); display:flex; align-items:center; justify-content:center; z-index:1200;
+  }
+  .puzzleCard {
+    background: linear-gradient(180deg,#0b0f13 0%, #11151a 100%); border:3px solid #123; padding:18px; border-radius:12px; width:760px; max-width:95%;
+    color:#e8fdf6; display:flex; gap:18px; align-items:flex-start;
+  }
+  .micro-left { width:360px; }
+  .micro-right { flex:1; min-width:240px; display:flex; flex-direction:column; gap:12px; align-items:flex-start; }
+  .micro-title { font-size:20px; color:var(--accent); font-weight:700; margin-bottom:6px; }
+  .micro-board { background:#071019; border:2px solid #002b22; padding:12px; border-radius:8px; position:relative; height:260px; }
+  /* pins */
+  .pin { width:34px; height:34px; border-radius:6px; border:2px solid rgba(255,255,255,0.06); display:flex; align-items:center; justify-content:center; font-weight:700; color:#000; position:absolute; background:#ddd; }
+  .pin-label { font-size:12px; color:#cfeee3; margin-top:6px; text-align:center; }
+  /* cable palette */
+  .cable-palette { display:flex; gap:8px; margin-top:8px; }
+  .cable { width:44px; height:20px; border-radius:4px; cursor:pointer; display:flex; align-items:center; justify-content:center; color:#000; font-weight:700; user-select:none; touch-action:none; }
+  .cable.dragging { opacity:0.8; transform:scale(1.03); z-index:2000; position:fixed; pointer-events:none; }
+  .cable.red { background:#ff6b6b; }
+  .cable.yellow { background:#ffd86b; }
+  .cable.blue { background:#6bb8ff; }
+
+  /* connection lines layer */
+  #cableLayer { position:absolute; left:0; top:0; pointer-events:none; }
+
+  .puzzle-hint { font-size:13px; color:#cfeee3; }
+
+  .successBox { margin-top:6px; padding:8px 10px; background:linear-gradient(90deg,#072 0%, #083 100%); border-radius:8px; color:#042; display:none; }
+  .successBox.visible { display:block; }
+
+  .startBtn { background:linear-gradient(90deg,var(--accent),#00ffa8); color:#000; border:none; padding:10px 14px; font-weight:700; border-radius:8px; cursor:pointer; font-size:16px; }
+  .startBtn:disabled { opacity:0.35; cursor:not-allowed; }
+
+  /* tiny info */
+  .micro-footer { font-size:12px; color:#9fd9cf; margin-top:8px; }
+
+  @media (max-width:800px){
+    .puzzleCard { flex-direction:column; align-items:center; gap:12px; padding:12px; }
+    .micro-left { width:100%; }
+    .micro-board { height:220px; width:100%; }
+  }
+</style>
+</head>
+<body>
+  <h2>Pixel Zombie</h2>
+
+  <div class="topbar">
+    <div class="top-left">
+      <div class="stat">Puntaje: <span id="score">0</span></div>
+      <div class="stat">Nivel: <span id="lvl">1</span></div>
+    </div>
+    <div class="stat levelLabel" id="levelThemeLabel">Ciudad (NES)</div>
+    <div id="hpWrap"><div id="hpFill"></div></div>
+  </div>
+
+  <div id="gameOuter" class="game-container">
+    <canvas id="game" width="600" height="400"></canvas>
+
+    <div id="overlayPause" class="overlayPause">
+      <div class="pauseCard">
+        <div style="font-size:20px; font-weight:700;">⏸ Juego en pausa</div>
+        <div style="margin-top:6px; color:#cfeee3;">Pulsa ▶ Reanudar o la tecla P</div>
+        <div class="pauseButtons">
+          <button class="btn" id="btnResume">▶ Reanudar</button>
+          <button class="btn" id="btnRestartSmall">🔄 Reintentar</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="hud" style="position:relative; margin-top:8px;">
+      <div class="weapons">
+        <div>Arma actual: <strong id="currentWeapon">Pistola</strong></div>
+        <div style="width:12px;"></div>
+        <button id="btnPistol">1 Pistola</button>
+        <button id="btnShotgun">2 Escopeta</button>
+        <button id="btnRifle">3 Fusil</button>
+      </div>
+
+      <div class="weapons" style="gap:6px;">
+        <button id="btnPause" class="btn">⏸</button>
+        <button id="btnPlay" class="btn">▶</button>
+      </div>
+
+      <div class="controls"></div>
+    </div>
+  </div>
+
+  <div id="gameOverScreen">
+    <h1 style="font-size:48px;">💀 TE HAN COMIDO 💀</h1>
+    <p style="font-size:20px; max-width:700px; text-align:center;">
+      Los zombies te atraparon. Tu personaje cayó en combate... pero siempre hay otra oportunidad.
+    </p>
+    <button class="btn" onclick="restartGame()">🔄 Reintentar</button>
+  </div>
+
+  <div id="winScreen">
+    <h1 style="font-size:48px;">🎉 ¡HAS GANADO! 🎉</h1>
+    <p style="font-size:20px; max-width:700px; text-align:center;">Llegaste a la zona segura. Sobreviviste al apocalipsis.</p>
+    <button class="btn" onclick="restartGame()">Jugar de nuevo</button>
+  </div>
+
+  <!-- PUZZLE MODAL: Microcontrolador + cables drag & drop -->
+  <div id="puzzleModal" aria-modal="true" role="dialog">
+    <div class="puzzleCard" role="document">
+      <div class="micro-left">
+        <div class="micro-title">Conecta el microcontrolador</div>
+        <div class="micro-board" id="microBoard">
+          <!-- canvas layer for lines -->
+          <canvas id="cableLayer" width="360" height="260" style="position:absolute; left:0; top:0; pointer-events:none;"></canvas>
+
+          <!-- pins (targets) -->
+          <div class="pin" data-pin="A" id="pinA" style="left:36px; top:34px; background:#ffd86b;">A</div>
+          <div class="pin" data-pin="B" id="pinB" style="left:36px; top:110px; background:#6bb8ff;">B</div>
+          <div class="pin" data-pin="C" id="pinC" style="left:36px; top:186px; background:#ff6b6b;">C</div>
+        </div>
+        <div style="display:flex; gap:10px; align-items:center; margin-top:12px;">
+          <div class="puzzle-hint">Arrastra cada cable hacia su pin correcto en la placa.</div>
+        </div>
+      </div>
+
+      <div class="micro-right">
+        <div style="display:flex; justify-content:space-between; width:100%; align-items:center;">
+          <div style="font-weight:700; color:#cfeee3;">Panel de cables</div>
+          <div style="font-size:12px; color:#9fd9cf;">Usa mouse o táctil</div>
+        </div>
+
+        <div class="cable-palette" id="palette">
+          <div class="cable red" data-cable="red" id="cableRed">ROJO</div>
+          <div class="cable yellow" data-cable="yellow" id="cableYellow">AMAR</div>
+          <div class="cable blue" data-cable="blue" id="cableBlue">AZUL</div>
+        </div>
+
+        <div class="micro-footer">Orden correcto: <strong style="color:#ffd86b">Amarillo → A</strong>, <strong style="color:#6bb8ff">Azul → B</strong>, <strong style="color:#ff6b6b">Rojo → C</strong></div>
+
+        <div class="successBox" id="successBox">🔌 Circuito completado — sistema activado</div>
+
+        <button class="startBtn" id="btnStartGame" disabled>Iniciar juego</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+/* ===========================
+   Variables puzzle & helpers
+   =========================== */
+const puzzleModal = document.getElementById('puzzleModal');
+const microBoard = document.getElementById('microBoard');
+const palette = document.getElementById('palette');
+const cableLayer = document.getElementById('cableLayer');
+const ctxCable = cableLayer.getContext('2d');
+
+const pins = {
+  A: { el: document.getElementById('pinA'), connected: null, accept: 'yellow' },
+  B: { el: document.getElementById('pinB'), connected: null, accept: 'blue' },
+  C: { el: document.getElementById('pinC'), connected: null, accept: 'red' }
+};
+
+const cables = {
+  red: { el: document.getElementById('cableRed'), x:0, y:0, pinnedTo: null },
+  yellow: { el: document.getElementById('cableYellow'), x:0, y:0, pinnedTo: null },
+  blue: { el: document.getElementById('cableBlue'), x:0, y:0, pinnedTo: null }
+};
+
+let dragging = null;
+let offset = {x:0,y:0};
+let solved = false;
+
+/* Position cable elements initially inside palette */
+function placePaletteItems(){
+  for(const k in cables){
+    const el = cables[k].el;
+    // ensure static non-positioned => reset
+    el.style.position = 'relative';
+    el.style.left = '0px'; el.style.top = '0px';
+  }
+}
+placePaletteItems();
+
+/* Utility: get absolute center pos of an element relative to microBoard */
+function getCenterRelative(el, container){
+  const r = el.getBoundingClientRect();
+  const cr = container.getBoundingClientRect();
+  return { x: (r.left + r.right)/2 - cr.left, y: (r.top + r.bottom)/2 - cr.top };
+}
+
+/* Clear and redraw connection lines */
+function drawConnections(){
+  ctxCable.clearRect(0,0,cableLayer.width,cableLayer.height);
+  // draw each cable from its current position or palette to its connected pin if exists
+  for(const key in cables){
+    const c = cables[key];
+    // compute start point: if placed in board as absolute position (we use dataset), prefer that; else compute from element
+    let start = getCenterRelative(c.el, microBoard);
+    // if element is positioned fixed (dragging), its center was set inline; using same method works
+    if(c.pinnedTo){
+      // draw line from pin center to cable center (for effect) or pin to palette
+      const pinCenter = getCenterRelative(pins[c.pinnedTo].el, microBoard);
+      // line with glow
+      ctxCable.beginPath();
+      ctxCable.lineWidth = 6;
+      ctxCable.strokeStyle = key === 'red' ? '#ff8b8b' : key==='yellow' ? '#ffe08a' : '#8fd0ff';
+      ctxCable.lineCap = 'round';
+      ctxCable.moveTo(pinCenter.x, pinCenter.y);
+      ctxCable.lineTo(start.x, start.y);
+      ctxCable.stroke();
+      // thin bright center
+      ctxCable.beginPath();
+      ctxCable.lineWidth = 2;
+      ctxCable.strokeStyle = '#ffffff55';
+      ctxCable.moveTo(pinCenter.x, pinCenter.y);
+      ctxCable.lineTo(start.x, start.y);
+      ctxCable.stroke();
+    } else {
+      // Optionally show faint cable to palette (do nothing)
+    }
+  }
+}
+
+/* Drag logic using pointer events */
+for(const k in cables){
+  const item = cables[k].el;
+  item.style.touchAction = 'none';
+  item.addEventListener('pointerdown', (ev)=>{
+    if(solved) return;
+    dragging = k;
+    item.setPointerCapture(ev.pointerId);
+    // make absolute for drag
+    const rect = microBoard.getBoundingClientRect();
+    item.style.position = 'fixed';
+    item.classList.add('dragging');
+    // set initial position to mouse
+    item.style.left = (ev.clientX - item.offsetWidth/2) + 'px';
+    item.style.top = (ev.clientY - item.offsetHeight/2) + 'px';
+    offset.x = ev.clientX; offset.y = ev.clientY;
+    drawConnections(); // ensure layer updated
+  });
+  item.addEventListener('pointermove', (ev)=>{
+    if(dragging !== k) return;
+    item.style.left = (ev.clientX - item.offsetWidth/2) + 'px';
+    item.style.top = (ev.clientY - item.offsetHeight/2) + 'px';
+    drawConnections();
+  });
+  item.addEventListener('pointerup', (ev)=>{
+    if(dragging !== k) return;
+    item.releasePointerCapture(ev.pointerId);
+    item.classList.remove('dragging');
+    // check drop onto a pin
+    const boardRect = microBoard.getBoundingClientRect();
+    const cx = ev.clientX - boardRect.left;
+    const cy = ev.clientY - boardRect.top;
+    let droppedOn = null;
+    for(const p in pins){
+      const prect = pins[p].el.getBoundingClientRect();
+      const center = { x: (prect.left+prect.right)/2 - boardRect.left, y: (prect.top+prect.bottom)/2 - boardRect.top };
+      // small threshold radius
+      const dist = Math.hypot(center.x - cx, center.y - cy);
+      if(dist < 44) { droppedOn = p; break; }
+    }
+    // If dropped on pin and that pin not already taken (or taken by same cable)
+    if(droppedOn){
+      // if wrong color, snap back and mark briefly red
+      if(pins[droppedOn].accept !== k){
+        // wrong -> animate shake & snap back
+        item.animate([{ transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'translateX(0)' }], { duration: 280 });
+        // reset position back to palette
+        item.style.position = 'relative';
+        item.style.left = '0px'; item.style.top = '0px';
+        cables[k].pinnedTo = null;
+      } else {
+        // correct: attach cable position to pin (absolute inside board)
+        // set pinnedTo
+        cables[k].pinnedTo = droppedOn;
+        // move cable element visually near the pin center (absolute position inside board)
+        const pinCenter = getCenterRelative(pins[droppedOn].el, microBoard);
+        // translate absolute to window coords and position fixed so it looks attached
+        const boardRectWin = microBoard.getBoundingClientRect();
+        const absX = boardRectWin.left + pinCenter.x - item.offsetWidth/2;
+        const absY = boardRectWin.top + pinCenter.y - item.offsetHeight/2;
+        item.style.position = 'fixed';
+        item.style.left = absX + 'px';
+        item.style.top = absY + 'px';
+        // mark pin connected
+        pins[droppedOn].connected = k;
+      }
+    } else {
+      // not dropped on pin -> return to palette
+      item.style.position = 'relative';
+      item.style.left = '0px';
+      item.style.top = '0px';
+      // if previously was connected, free that pin
+      if(cables[k].pinnedTo){
+        pins[cables[k].pinnedTo].connected = null;
+        cables[k].pinnedTo = null;
+      }
+    }
+    dragging = null;
+    drawConnections();
+    checkSolved();
+  });
+}
+
+/* If pointer leaves window during drag, cancel and snap back */
+window.addEventListener('pointercancel', (ev)=>{
+  if(!dragging) return;
+  const k = dragging;
+  const item = cables[k].el;
+  item.classList.remove('dragging');
+  item.style.position = 'relative';
+  item.style.left = '0px';
+  item.style.top = '0px';
+  if(cables[k].pinnedTo){
+    pins[cables[k].pinnedTo].connected = null;
+    cables[k].pinnedTo = null;
+  }
+  dragging = null;
+  drawConnections();
+});
+
+function checkSolved(){
+  // solved if all pins.connected equals the expected cable
+  for(const p in pins){
+    if(!pins[p].connected) return false;
+    if(pins[p].connected !== pins[p].accept) return false;
+  }
+  // All matched
+  solved = true;
+  // reveal success
+  const box = document.getElementById('successBox');
+  box.classList.add('visible');
+  // add glow to pins
+  for(const p in pins){
+    pins[p].el.style.boxShadow = '0 0 18px 4px rgba(255,255,255,0.06)';
+  }
+  // animate small "power-on" flash on board using cableLayer
+  animatePowerOn();
+  // enable start button
+  document.getElementById('btnStartGame').disabled = false;
+  return true;
+}
+
+function animatePowerOn(){
+  // quickly flash some lines
+  const duration = 800;
+  const start = performance.now();
+  function tick(t){
+    const dt = t - start;
+    const prog = Math.min(1, dt / duration);
+    ctxCable.clearRect(0,0,cableLayer.width,cableLayer.height);
+    // draw glowing radial at each pin
+    for(const p in pins){
+      const pc = getCenterRelative(pins[p].el, microBoard);
+      const grad = ctxCable.createRadialGradient(pc.x, pc.y, 2, pc.x, pc.y, 70);
+      grad.addColorStop(0, 'rgba(255,255,255,0.9)');
+      grad.addColorStop(0.2, 'rgba(255,255,255,0.2)');
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctxCable.fillStyle = grad;
+      ctxCable.fillRect(pc.x-80, pc.y-80, 160, 160);
+    }
+    if(prog < 1) requestAnimationFrame(tick);
+    else {
+      // final draw stable connections
+      drawConnections();
+    }
+  }
+  requestAnimationFrame(tick);
+}
+
+/* Start button behavior: hide puzzle and start game */
+document.getElementById('btnStartGame').addEventListener('click', ()=>{
+  if(!solved) return;
+  // hide puzzle
+  puzzleModal.style.display = 'none';
+  // ensure audio context allowed (resume)
+  try { if(audioCtx.state === 'suspended') audioCtx.resume(); } catch(e){}
+  // start actual game
+  startGame();
+});
+
+/* If user closes modal accidentally, do nothing (we require solving) */
+
+/* ===========================
+   — Rest of the game code —
+   (kept mostly intact; initialization deferred to startGame())
+   =========================== */
+
+/* CORE canvas/game variables declared earlier in CSS area, reuse DOM nodes */
+const canvas = document.getElementById('game'), ctx = canvas.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+
+const scoreEl = document.getElementById('score');
+const lvlEl = document.getElementById('lvl');
+const hpFillEl = document.getElementById('hpFill');
+const currentWeaponText = document.getElementById('currentWeapon');
+const themeLabel = document.getElementById('levelThemeLabel');
+const gameOverScreen = document.getElementById('gameOverScreen');
+const winScreen = document.getElementById('winScreen');
+
+const overlayPause = document.getElementById('overlayPause');
+const gameOuter = document.getElementById('gameOuter');
+const btnPause = document.getElementById('btnPause');
+const btnPlay = document.getElementById('btnPlay');
+const btnResume = document.getElementById('btnResume');
+const btnRestartSmall = document.getElementById('btnRestartSmall');
+
+let level = 1, score = 0;
+let maxHP = 100, hp = 100, damageCooldown = 0;
+let safeZone = { x:520, y:0, w:80, h:80, active:false };
+
+let player = { x:300, y:200, size:20, speed:3, hidden:false };
+let bullets = [], zombies = [], hideSpots = [], healPacks = [];
+let gameOver = false, lastTime = 0;
+
+let paused = false;
+
+/* Audio (WebAudio simple) */
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+function playShot(type){
+  const now = audioCtx.currentTime;
+  const o = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  if(type==='pistol'){
+    o.type='square'; o.frequency.setValueAtTime(1000, now);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.12, now+0.01);
+    g.gain.exponentialRampToValueAtTime(0.001, now+0.22);
+  } else if(type==='shotgun'){
+    o.type='sawtooth'; o.frequency.setValueAtTime(700, now);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.22, now+0.005);
+    g.gain.exponentialRampToValueAtTime(0.001, now+0.36);
+  } else {
+    o.type='triangle'; o.frequency.setValueAtTime(900, now);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.14, now+0.008);
+    g.gain.exponentialRampToValueAtTime(0.001, now+0.22);
+  }
+  o.connect(g); g.connect(audioCtx.destination); o.start(now); o.stop(now+0.4);
+}
+function playZombieGroan(vol=0.04){
+  const now = audioCtx.currentTime;
+  const o = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  o.type='sine'; o.frequency.setValueAtTime(80+Math.random()*60, now);
+  g.gain.setValueAtTime(0.0001, now);
+  g.gain.exponentialRampToValueAtTime(vol, now+0.02);
+  g.gain.exponentialRampToValueAtTime(0.0001, now+1.2);
+  o.connect(g); g.connect(audioCtx.destination);
+  o.start(now); o.stop(now+1.2);
+}
+
+/* Sprites generator (unchanged) */
+function makeSprite(pixelMap, scale=1){
+  const w = pixelMap[0].length, h = pixelMap.length;
+  const off = document.createElement('canvas'); off.width=w; off.height=h;
+  const octx = off.getContext('2d'); octx.imageSmoothingEnabled=false;
+  for(let y=0;y<h;y++){
+    for(let x=0;x<w;x++){
+      const c = pixelMap[y][x];
+      if(c){ octx.fillStyle = c; octx.fillRect(x,y,1,1); }
+    }
+  }
+  const s = document.createElement('canvas'); s.width=w*scale; s.height=h*scale;
+  const sctx = s.getContext('2d'); sctx.imageSmoothingEnabled=false;
+  sctx.drawImage(off,0,0,s.width,s.height);
+  const img = new Image(); img.src = s.toDataURL('image/png'); return img;
+}
+
+/* pixel maps (kept identical) */
+const playerMap = [
+  [null,null,null,'#222','#222','#222','#222','#222','#222',null,null,null,null,null,null,null],
+  [null,'#222','#222','#ffcc99','#ffcc99','#ffcc99','#ffcc99','#ffcc99','#ffcc99','#222','#222',null,null,null,null,null],
+  [null,'#222','#ffcc99','#ffcc99','#ffcc99','#ffcc99','#ffcc99','#ffcc99','#ffcc99','#ffcc99','#222',null,null,null,null,null],
+  ['#222','#ffcc99','#ffcc99','#ffcc99','#ffcc99','#ffcc99','#ffcc99','#ffcc99','#ffcc99','#ffcc99','#ffcc99','#222',null,null,null,null],
+  ['#222','#222','#444','#00ff9d','#00ff9d','#00ff9d','#00ff9d','#00ff9d','#00ff9d','#444','#222','#222',null,null,null,null],
+  [null,null,'#222','#00ff9d','#00ff9d','#00ff9d','#00ff9d','#00ff9d','#00ff9d','#222',null,null,null,null,null,null],
+  [null,null,null,'#222','#222','#222','#222','#222','#222',null,null,null,null,null,null,null],
+  [null,null,null,null,'#222','#222','#222','#222',null,null,null,null,null,null,null,null],
+  [null,null,null,null,'#222','#222','#222','#222',null,null,null,null,null,null,null,null],
+  [null,null,null,null,null,'#222','#222',null,null,null,null,null,null,null,null,null],
+  [null,null,null,null,null,'#222','#222',null,null,null,null,null,null,null,null,null],
+  [null,null,null,null,null,'#222','#222',null,null,null,null,null,null,null,null,null],
+  [null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null],
+  [null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null],
+  [null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null],
+  [null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]
+];
+const zombieMap = [
+  [null,null,'#113','#113','#113','#113','#113','#113',null,null,null,null],
+  [null,'#113','#99ff99','#99ff99','#99ff99','#99ff99','#99ff99','#99ff99','#113',null,null,null],
+  ['#113','#99ff99','#99ff99','#99ff99','#99ff99','#99ff99','#99ff99','#99ff99','#99ff99','#113',null,null],
+  ['#113','#99ff99','#99ff99','#99ff99','#99ff99','#99ff99','#99ff99','#99ff99','#99ff99','#99ff99','#113',null],
+  [null,'#113','#99ff99','#99ff99','#99ff99','#99ff99','#99ff99','#99ff99','#99ff99','#113',null,null],
+  [null,null,'#113','#113','#113','#113','#113','#113','#113',null,null,null],
+  [null,null,null,'#333','#333','#333','#333','#333',null,null,null,null],
+  [null,null,null,'#333','#333','#333','#333','#333',null,null,null,null],
+  [null,null,null,null,'#333','#333','#333',null,null,null,null,null],
+  [null,null,null,null,null,'#333',null,null,null,null,null,null],
+  [null,null,null,null,null,null,null,null,null,null,null,null],
+  [null,null,null,null,null,null,null,null,null,null,null,null],
+];
+const medMap = [
+  [null,'#000','red','red','red','#000',null,null],
+  [null,'red','red','red','red','red','red',null],
+  ['red','red','white','red','red','white','red','red'],
+  ['red','red','red','red','red','red','red','red'],
+  ['red','red','red','red','red','red','red','red'],
+  [null,'red','red','red','red','red','red',null],
+  [null,null,'red','red','red','red',null,null],
+  [null,null,null,'#000','#000',null,null,null]
+];
+const hideMap = [
+  ['#333','#333','#333','#333'],
+  ['#333',null,null,'#333'],
+  ['#333',null,null,'#333'],
+  ['#333','#333','#333','#333']
+];
+const pistolMap = [
+  [null,'#222','#222',null,null,null],
+  [null,'#222','#222','#222',null,null],
+  ['#222','#222','#222','#222','#444',null],
+  [null,null,'#222','#222','#444',null],
+  [null,null,null,'#222','#222',null],
+  [null,null,null,null,null,null],
+];
+const shotgunMap = [
+  ['#222','#222','#222','#222','#222','#222'],
+  ['#222','#888','#888','#888','#888','#222'],
+  [null,'#222','#222','#222','#222',null],
+  [null,null,'#222','#222',null,null],
+  [null,null,null,null,null,null],
+  [null,null,null,null,null,null],
+];
+const rifleMap = [
+  ['#222','#222','#222','#222','#222','#222'],
+  [null,'#444','#444','#444','#444',null],
+  [null,null,'#222','#222',null,null],
+  [null,null,null,'#222',null,null],
+  [null,null,null,null,null,null],
+  [null,null,null,null,null,null],
+];
+
+const SPR_SCALE = 2;
+const SPR_PLAYER = makeSprite(playerMap, SPR_SCALE);
+const SPR_ZOMBIE = makeSprite(zombieMap, 2);
+const SPR_MED = makeSprite(medMap, 2);
+const SPR_HIDE = makeSprite(hideMap, 6);
+const SPR_PISTOL = makeSprite(pistolMap, 4);
+const SPR_SHOTGUN = makeSprite(shotgunMap, 3);
+const SPR_RIFLE = makeSprite(rifleMap, 3);
+
+let weapons = {
+  pistol: { name:'Pistola', rate:300, bulletSpeed:7, damage:18, spread:0.08, pellets:1, key:'pistol' },
+  shotgun: { name:'Escopeta', rate:800, bulletSpeed:6, damage:10, spread:0.5, pellets:5, key:'shotgun' },
+  rifle: { name:'Fusil', rate:120, bulletSpeed:10, damage:12, spread:0.03, pellets:1, key:'rifle' }
+};
+let currentWeapon = weapons.pistol;
+let lastShotTime = 0;
+
+function createHideSpots(){
+  hideSpots = [
+    { x:50, y:50, w:60, h:60, protectedUntil:0 },
+    { x:450, y:120, w:70, h:70, protectedUntil:0 },
+    { x:200, y:280, w:80, h:80, protectedUntil:0 }
+  ];
+  healPacks = hideSpots.map(s => ({
+    x: s.x + 12 + Math.random()*(s.w-24), y: s.y + 12 + Math.random()*(s.h-24), size:12, taken:false
+  }));
+}
+function createZombies(count, speed){
+  zombies = [];
+  for(let i=0;i<count;i++){
+    zombies.push({ x: Math.random()*600, y: Math.random()*400, size:18, speed: speed, groanCooldown: Math.random()*3+1 });
+  }
+}
+function startLevel(n){
+  createHideSpots(); safeZone.active = false;
+  if(n===1) createZombies(6,1.1);
+  else if(n===2) createZombies(10,1.5);
+  else if(n===3){ createZombies(14,1.9); safeZone.active = true; }
+  bullets = []; hp = maxHP; updateHealthBar();
+  lvlEl.textContent = level;
+  updateThemeLabel();
+}
+
+/* Controls: movement, weapon selection, shooting
+   (unchanged except we keep event listeners prepared, and shooting is on left-click as before) */
+let keys = {};
+document.addEventListener('keydown', e => {
+  keys[e.key] = true;
+  if(e.key === '1') selectWeapon('pistol');
+  if(e.key === '2') selectWeapon('shotgun');
+  if(e.key === '3') selectWeapon('rifle');
+  if(e.key === 'p' || e.key === 'P') togglePause();
+  if(e.code === 'Space') {
+  e.preventDefault();
+  disparar();
+}
+
+  
+});
+
+
+document.addEventListener('keyup', e => keys[e.key] = false);
+
+document.getElementById('btnPistol').addEventListener('click', ()=>selectWeapon('pistol'));
+document.getElementById('btnShotgun').addEventListener('click', ()=>selectWeapon('shotgun'));
+document.getElementById('btnRifle').addEventListener('click', ()=>selectWeapon('rifle'));
+
+function selectWeapon(key){
+  currentWeapon = weapons[key];
+  currentWeaponText.textContent = currentWeapon.name;
+  document.getElementById('btnPistol').classList.toggle('active', key==='pistol');
+  document.getElementById('btnShotgun').classList.toggle('active', key==='shotgun');
+  document.getElementById('btnRifle').classList.toggle('active', key==='rifle');
+}
+
+/* Shooting: keep click to shoot (as original). This code runs only once game started */
+canvas.addEventListener('click', (e)=>{
+  if(gameOver || paused) return;
+  const now = performance.now();
+  if(now - lastShotTime < currentWeapon.rate) return;
+  lastShotTime = now;
+  const rect = canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+  const angleBase = Math.atan2(my - (player.y+player.size/2), mx - (player.x+player.size/2));
+  for(let p=0;p<currentWeapon.pellets;p++){
+    const spread = (Math.random()-0.5)*currentWeapon.spread;
+    const a = angleBase + spread;
+    bullets.push({ x: player.x + player.size/2, y: player.y + player.size/2, dx: Math.cos(a), dy: Math.sin(a),
+                   speed: currentWeapon.bulletSpeed, damage: currentWeapon.damage, ttl: 80 });
+  }
+  if(audioCtx.state === 'suspended') audioCtx.resume();
+  playShot(currentWeapon.key);
+});
+
+/* Pause functions (unchanged) */
+function showPauseOverlay(){
+  overlayPause.classList.add('visible');
+  gameOuter.classList.add('paused');
+}
+function hidePauseOverlay(){
+  overlayPause.classList.remove('visible');
+  gameOuter.classList.remove('paused');
+}
+async function pauseGame(){
+  if(paused) return;
+  paused = true;
+  showPauseOverlay();
+  try { if(audioCtx.state === 'running') await audioCtx.suspend(); } catch(e){/* ignore */ }
+}
+async function resumeGame(){
+  if(!paused) return;
+  paused = false;
+  hidePauseOverlay();
+  try { if(audioCtx.state === 'suspended') await audioCtx.resume(); } catch(e){/* ignore */ }
+  lastTime = performance.now();
+}
+function togglePause(){ if(paused) resumeGame(); else pauseGame(); }
+
+btnPause.addEventListener('click', pauseGame);
+btnPlay.addEventListener('click', resumeGame);
+btnResume.addEventListener('click', resumeGame);
+btnRestartSmall.addEventListener('click', ()=>{ restartGame(); hidePauseOverlay(); });
+
+/* Update loop / draw / collisions / health (mostly unchanged) */
+function update(dt){
+  if(gameOver || paused) return;
+  if(keys['w']||keys['ArrowUp']) player.y -= player.speed;
+  if(keys['s']||keys['ArrowDown']) player.y += player.speed;
+  if(keys['a']||keys['ArrowLeft']) player.x -= player.speed;
+  if(keys['d']||keys['ArrowRight']) player.x += player.speed;
+  player.x = Math.max(0, Math.min(canvas.width - player.size, player.x));
+  player.y = Math.max(0, Math.min(canvas.height - player.size, player.y));
+
+  for(let i=bullets.length-1;i>=0;i--){
+    const b=bullets[i]; b.x += b.dx*b.speed; b.y += b.dy*b.speed; b.ttl--;
+    if(b.ttl<=0 || b.x<0 || b.x>600 || b.y<0 || b.y>400) bullets.splice(i,1);
+  }
+
+  player.hidden = false;
+  const now = performance.now();
+  for(const s of hideSpots){
+    if(player.x < s.x + s.w && player.x + player.size > s.x &&
+       player.y < s.y + s.h && player.y + player.size > s.y){
+      player.hidden = true;
+      if(s.protectedUntil < now) s.protectedUntil = now + 5000;
+    }
+  }
+
+  for(const pack of healPacks){
+    if(!pack.taken && player.x < pack.x + pack.size && player.x + player.size > pack.x &&
+       player.y < pack.y + pack.size && player.y + player.size > pack.y){
+      hp = Math.min(maxHP, hp + 30);
+      pack.taken = true; updateHealthBar();
+    }
+  }
+
+  for(const z of zombies){
+    z.groanCooldown -= dt/1000;
+    if(z.groanCooldown <= 0){ playZombieGroan(0.02+Math.random()*0.04); z.groanCooldown = 2 + Math.random()*3; }
+
+    const px = player.x + player.size/2, py = player.y + player.size/2;
+    let dx = px - z.x, dy = py - z.y; let dist = Math.hypot(dx,dy) || 1;
+    let vx = (dx/dist) * z.speed, vy = (dy/dist) * z.speed;
+
+    for(const s of hideSpots){
+      const protectedNow = s.protectedUntil > now;
+      if(protectedNow && px > s.x && px < s.x + s.w && py > s.y && py < s.y + s.h){
+        const nextX = z.x + vx, nextY = z.y + vy;
+        const insideNext = (nextX > s.x && nextX < s.x + s.w && nextY > s.y && nextY < s.y + s.h);
+        if(insideNext){ vx = 0; vy = 0; }
+      }
+    }
+
+    z.x += vx; z.y += vy;
+
+    const pdx = player.x - z.x, pdy = player.y - z.y; const pdist = Math.hypot(pdx,pdy);
+    if(pdist < 22 && damageCooldown <= 0){
+      let canDamage = true;
+      if(player.hidden){
+        const s = hideSpots.find(h=> player.x < h.x + h.w && player.x + player.size > h.x &&
+                                     player.y < h.y + h.h && player.y + player.size > h.y);
+        if(s && s.protectedUntil > now) canDamage = false;
+      }
+      if(canDamage){
+        hp -= 12; damageCooldown = 20; updateHealthBar();
+        if(hp <= 0) return showGameOver();
+      }
+    }
+  }
+
+  for(let i=zombies.length-1;i>=0;i--){
+    for(let j=bullets.length-1;j>=0;j--){
+      const z=zombies[i], b=bullets[j];
+      if(b.x > z.x && b.x < z.x + z.size && b.y > z.y && b.y < z.y + z.size){
+        const killChance = Math.min(0.95, b.damage/40 + 0.2);
+        if(Math.random() < killChance) zombies.splice(i,1);
+        else z.speed *= 0.9;
+        bullets.splice(j,1);
+        score += 1; scoreEl.textContent = score;
+        break;
+      }
+    }
+  }
+
+  if(zombies.length === 0){
+    if(level < 3){
+      level++; lvlEl.textContent = level; startLevel(level);
+    }
+  }
+
+  if(safeZone.active){
+    if(player.x < safeZone.x + safeZone.w && player.x + player.size > safeZone.x &&
+       player.y < safeZone.y + safeZone.h && player.y + player.size > safeZone.y){
+      return showWinScreen();
+    }
+  }
+
+  if(damageCooldown > 0) damageCooldown--;
+}
+
+/* Draw background functions (unchanged) */
+function drawBackground(){ if(level === 1) drawCityNES(); else if(level === 2) drawForestSNES(); else if(level === 3) drawLabTerraria(); }
+function updateThemeLabel(){ if(level===1) themeLabel.textContent = 'Ciudad (NES)'; if(level===2) themeLabel.textContent = 'Bosque (SNES)'; if(level===3) themeLabel.textContent = 'Laboratorio (Terraria)'; }
+
+function drawCityNES(){
+  const tile = 8;
+  for(let y=0;y<canvas.height;y+=tile){
+    for(let x=0;x<canvas.width;x+=tile){
+      const shade = 18 + Math.floor((y / canvas.height) * 40);
+      ctx.fillStyle = `rgb(${10+shade},${12+shade},${28+shade})`;
+      ctx.fillRect(x,y,tile,tile);
+    }
+  }
+  for(let i=0;i<12;i++){
+    const bw = 24 + (i%3)*8;
+    const bh = 60 + ((i*23)%120);
+    const bx = i*50 + ((i%2)*12);
+    const by = canvas.height - bh - 10;
+    ctx.fillStyle = '#2b2b2b';
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.fillStyle = '#ffd580';
+    for(let wy=by+6; wy<by+bh-6; wy+=12){
+      for(let wx=bx+6; wx<bx+bw-6; wx+=10){
+        if(Math.random() > 0.3) ctx.fillRect(wx, wy, 6, 6);
+      }
+    }
+  }
+}
+function drawForestSNES(){
+  const grad = ctx.createLinearGradient(0,0,0,canvas.height);
+  grad.addColorStop(0,'#98d7ff'); grad.addColorStop(1,'#4aa060');
+  ctx.fillStyle = grad; ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle = '#2d8b3a'; ctx.fillRect(0, canvas.height-80, canvas.width, 80);
+  ctx.fillStyle = '#2b6b2f'; ctx.fillRect(0, canvas.height-60, canvas.width, 60);
+  for(let i=0;i<12;i++){
+    const tx = (i*70) + (Math.sin(i*1.3)*8);
+    const th = 80 + ((i*13)%50);
+    ctx.fillStyle = '#6b3e19'; ctx.fillRect(tx+8, canvas.height-80-th/2, 12, 40 + th/3);
+    ctx.fillStyle = '#1f9e4a';
+    ctx.fillRect(tx-18, canvas.height-120-th/2, 56, 36);
+    ctx.fillRect(tx-12, canvas.height-150-th/2, 40, 28);
+    ctx.fillRect(tx-6, canvas.height-170-th/2, 28, 20);
+  }
+  for(let i=0;i<30;i++){
+    const gx = Math.random()*canvas.width, gy = canvas.height - (20 + Math.random()*40);
+    ctx.fillStyle = '#4a4a4a'; ctx.fillRect(gx, gy, 6, 4);
+  }
+}
+function drawLabTerraria(){
+  for(let y=0;y<canvas.height;y+=4){
+    for(let x=0;x<canvas.width;x+=4){
+      const v = 40 + ((x*3 + y*7) % 60);
+      ctx.fillStyle = `rgb(${v},${v-10},${v+20})`;
+      ctx.fillRect(x,y,4,4);
+    }
+  }
+  for(let i=0;i<8;i++){
+    const bx = i*80 + 10, by = 40 + (i%3)*20;
+    ctx.fillStyle = '#222';
+    ctx.fillRect(bx, by, 60, 120);
+    ctx.fillStyle = '#0ff'; ctx.fillRect(bx+8, by+8, 44, 16);
+    ctx.fillStyle = '#666'; ctx.fillRect(bx+10, by+36, 40, 8);
+  }
+  ctx.strokeStyle = '#00ffdd'; ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(10, 10); ctx.lineTo(590, 30); ctx.lineTo(590, 200); ctx.stroke();
+}
+
+/* Draw entities */
+function draw(){
+  drawBackground();
+  const now = performance.now();
+  for(const s of hideSpots){
+    ctx.drawImage(SPR_HIDE, s.x, s.y, s.w, s.h);
+    if(s.protectedUntil > now){
+      const remain = Math.ceil((s.protectedUntil - now)/1000);
+      ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(s.x, s.y, s.w, 18);
+      ctx.fillStyle = '#fff'; ctx.font = '12px monospace'; ctx.fillText('Protegido: '+remain+'s', s.x+6, s.y+13);
+    }
+  }
+
+  for(const pack of healPacks){
+    if(!pack.taken) ctx.drawImage(SPR_MED, pack.x-2, pack.y-2, pack.size+4, pack.size+4);
+  }
+
+  if(safeZone.active){
+    ctx.fillStyle = 'rgba(0,255,80,0.25)'; ctx.fillRect(safeZone.x, safeZone.y, safeZone.w, safeZone.h);
+    ctx.strokeStyle = '#00ff80'; ctx.strokeRect(safeZone.x, safeZone.y, safeZone.w, safeZone.h);
+  }
+
+  for(const b of bullets){ ctx.fillStyle = 'white'; ctx.fillRect(Math.floor(b.x)-2, Math.floor(b.y)-2, 4,4); }
+  for(const z of zombies){ ctx.drawImage(SPR_ZOMBIE, z.x-8, z.y-8, z.size, z.size); }
+  ctx.drawImage(SPR_PLAYER, player.x-4, player.y-4, player.size+8, player.size+8);
+
+  if(currentWeapon.key==='pistol') ctx.drawImage(SPR_PISTOL, 520, 10, 40, 24);
+  if(currentWeapon.key==='shotgun') ctx.drawImage(SPR_SHOTGUN, 520, 10, 40, 24);
+  if(currentWeapon.key==='rifle') ctx.drawImage(SPR_RIFLE, 520, 10, 40, 24);
+}
+
+/* main loop */
+function loop(ts){
+  if(!lastTime) lastTime = ts;
+  const dt = ts - lastTime;
+  lastTime = ts;
+  if(!gameOver && !paused){
+    update(dt);
+  }
+  draw();
+  if(!gameOver) requestAnimationFrame(loop);
+}
+
+/* health & end screens */
+function updateHealthBar(){ const pct = Math.max(0, (hp/maxHP)*100); hpFillEl.style.width = pct + '%'; }
+function showGameOver(){ gameOver = true; gameOverScreen.style.display = 'flex'; }
+function showWinScreen(){ gameOver = true; winScreen.style.display = 'flex'; }
+function restartGame(){
+  level = 1; score = 0; scoreEl.textContent = score; hp = maxHP; updateHealthBar();
+  player.x = 300; player.y = 200;
+  createHideSpots(); startLevel(1); gameOver = false; lastTime = 0;
+  gameOverScreen.style.display = 'none'; winScreen.style.display = 'none';
+  paused = false; hidePauseOverlay();
+  try{ audioCtx.resume(); }catch(e){}
+  requestAnimationFrame(loop);
+}
+
+/* -------------------------
+   IMPORTANT: startGame() — called only AFTER puzzle is solved and Start pressed
+   ------------------------- */
+function startGame(){
+  // initialize game state and start loop (this prevents auto-start before puzzle)
+  level = 1; score = 0; scoreEl.textContent = score;
+  createHideSpots();
+  startLevel(1);
+  updateHealthBar();
+  selectWeapon('pistol');
+  gameOver = false; paused = false; lastTime = 0;
+
+  // ensure cable layer sizes match board for drawing connections while puzzle visible earlier
+  cableLayer.width = microBoard.clientWidth;
+  cableLayer.height = microBoard.clientHeight;
+
+  // start rendering/game loop
+  requestAnimationFrame(loop);
+}
+
+/* Prevent game from auto-starting: do not call startGame() yet.
+   Puzzle modal must be solved first (user clicks Iniciar juego). */
+
+/* ---------- End of script ---------- */
+</script>
+</body>
+</html>
